@@ -50,6 +50,9 @@ pub struct Faults {
     /// Ignore `Range` and always send the whole file with 200.
     #[serde(deserialize_with = "flag_opt")]
     pub no_range: Option<bool>,
+    /// Refuse only ranged requests while allowing a full GET.
+    #[serde(deserialize_with = "flag_opt")]
+    pub reject_range: Option<bool>,
     /// Ignore `Range` on every Nth request only (a CDN edge without range support); the file
     /// and its validators stay the same.
     pub no_range_every: Option<u64>,
@@ -230,6 +233,7 @@ impl Faults {
             fail_first: over.fail_first.or(self.fail_first),
             retry_after: over.retry_after.clone().or(self.retry_after.clone()),
             no_range: over.no_range.or(self.no_range),
+            reject_range: over.reject_range.or(self.reject_range),
             no_range_every: over.no_range_every.or(self.no_range_every),
             html: over.html.or(self.html),
             html_type: over.html_type.clone().or(self.html_type.clone()),

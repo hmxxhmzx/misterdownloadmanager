@@ -299,10 +299,23 @@ impl CaptureRules {
         browser: &str,
         page: Option<&str>,
     ) -> Result<(), Declined> {
+        self.accepts_download(url, file_name, browser, page, true)
+    }
+
+    /// Chrome already identified a download. Lite retains the site and browser
+    /// policy while allowing arbitrary file names, including extensionless ones.
+    pub fn accepts_download(
+        &self,
+        url: &str,
+        file_name: &str,
+        browser: &str,
+        page: Option<&str>,
+        check_type: bool,
+    ) -> Result<(), Declined> {
         if let Some(off) = self.capture_off(browser) {
             return Err(off);
         }
-        if !self.auto_type(file_name) {
+        if check_type && !self.auto_type(file_name) {
             return Err(Declined::FileType);
         }
         if !self.takes_torrents() && is_torrent(url, file_name, None) {

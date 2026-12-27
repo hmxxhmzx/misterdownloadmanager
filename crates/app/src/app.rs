@@ -3449,6 +3449,9 @@ impl App {
         // The zoom lib.rs started at (View → Interface size, #262).
         let zoom = crate::scale::startup(loaded.settings.interface_size);
         let mut settings = loaded.settings;
+        if cfg!(feature = "lite") {
+            settings.apply_lite_profile();
+        }
         if settings.limiter_on_startup {
             settings.speed_limit_on = true;
         }
@@ -3456,8 +3459,7 @@ impl App {
         // leaves the value; take it so an upgrade's can't override a later choice); a portable
         // copy writes nothing to the registry. With neither, the first start asks.
         #[cfg(windows)]
-        let installer = mdm_ipc::portable_dir()
-            .is_none()
+        let installer = (!cfg!(feature = "lite") && mdm_ipc::portable_dir().is_none())
             .then(crate::win32::take_install_language)
             .flatten();
         #[cfg(not(windows))]
@@ -3877,7 +3879,7 @@ impl App {
             file_speed: (0.0, Instant::now(), 0),
             blocklist_busy: Default::default(),
             public_trackers: Default::default(),
-            torrents_started: false,
+            torrents_started: cfg!(feature = "lite"),
             torrent_host,
             remote: None,
             remote_torrents: Vec::new(),
@@ -7230,6 +7232,7 @@ impl App {
         if !cmd.silent
             && cmd.name.is_none()
             && cmd.post.is_none()
+            && !cfg!(feature = "lite")
             && mdm_engine::hub::Source::of(&url).is_some()
         {
             self.show_for_dialog(ctx);
@@ -9339,12 +9342,13 @@ impl App {
                 }
                 // The panel's double click: the window (the click before it opened the panel).
                 TrayCmd::DoubleClick => {
-                    if self.settings.tray_panel {
+                    if cfg!(feature = "lite") || self.settings.tray_panel {
                         self.tray_panel = None;
                         self.show_window(ctx);
                     }
                     continue;
                 }
+                TrayCmd::Click(..) if cfg!(feature = "lite") => continue,
                 TrayCmd::Click(..) if cfg!(target_os = "macos") => continue, // AppKit opened the native menu.
                 TrayCmd::Click(..) => {
                     let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
@@ -14409,6 +14413,9 @@ impl App {
             crate::unix::set_run_at_startup(new.launch_on_startup);
         }
         self.settings = new;
+        if cfg!(feature = "lite") {
+            self.settings.apply_lite_profile();
+        }
         crate::regional::set(&self.settings.regional);
         crate::model::set_speed_bits(self.settings.speed_bits);
         crate::webmark::set(self.settings.mark_downloads);
@@ -15032,6 +15039,25 @@ impl App {
     /// commands act on every selected download (or the right-clicked one outside the
     /// selection); the others on one download.
     fn run(&mut self, cmd: Cmd, target: Option<u64>, ctx: &egui::Context) {
+        if cfg!(feature = "lite")
+            && matches!(
+                cmd,
+                Cmd::ToggleCategories
+                    | Cmd::OpenTorrentFile
+                    | Cmd::AddMagnet
+                    | Cmd::TorrentSettings
+                    | Cmd::VideoPage
+                    | Cmd::Batch
+                    | Cmd::BatchClipboard
+                    | Cmd::Scheduler
+                    | Cmd::LinkGrabber
+                    | Cmd::RssFeeds(_)
+                    | Cmd::CheckUpdates
+                    | Cmd::ReportProblem
+            )
+        {
+            return;
+        }
         // The log a crash report quotes: what was asked for (commands carry no addresses).
         tracing::info!("command {cmd:?}");
         let many = self.targets(target);
@@ -17050,6 +17076,34 @@ impl App {
                 menu.insert(at + 4, self.window_system_menu());
             }
         }
+        if cfg!(feature = "lite") {
+            menu.retain(|entry| {
+                matches!(
+                    entry,
+                    I(
+                        _,
+                        Cmd::AddUrl
+                            | Cmd::Exit
+                            | Cmd::Stop
+                            | Cmd::Resume
+                            | Cmd::Remove
+                            | Cmd::RemoveWithFiles
+                            | Cmd::Redownload
+                            | Cmd::StopAll
+                            | Cmd::DeleteCompleted
+                            | Cmd::Find
+                            | Cmd::FindNext
+                            | Cmd::SelectAll
+                            | Cmd::Options
+                            | Cmd::ColumnsDialog
+                            | Cmd::ToggleDarkMode
+                            | Cmd::ChooseLanguage
+                            | Cmd::About,
+                        ..
+                    )
+                )
+            });
+        }
         menu
     }
 
@@ -17609,7 +17663,30 @@ impl App {
             Popup::Item(id) if phone::active(&self.ui_ctx) => {
                 (phonedl::trim_overflow(self.item_entries(id)), id)
             }
-            Popup::Item(id) => (self.item_entries(id), id),
+            Popup::Item(id) => {
+                let mut entries = self.item_entries(id);
+                if cfg!(feature = "lite") {
+                    entries.retain(|e| {
+                        matches!(
+                            e,
+                            MenuEntry::Item(
+                                _,
+                                Cmd::Open
+                                    | Cmd::OpenFolder
+                                    | Cmd::MoveRename
+                                    | Cmd::Redownload
+                                    | Cmd::Resume
+                                    | Cmd::Stop
+                                    | Cmd::Remove
+                                    | Cmd::RemoveWithFiles
+                                    | Cmd::RefreshAddress,
+                                ..
+                            )
+                        )
+                    });
+                }
+                (entries, id)
+            }
             Popup::QueueDrop(start) => (self.queue_drop(start), None),
             Popup::TorrentDrop => (
                 vec![
@@ -22511,6 +22588,10 @@ impl App {
             match out {
                 Outcome::Open => {}
                 Outcome::Closed => self.add_url = None,
+                Outcome::Done(new) if cfg!(feature = "lite") => {
+                    self.add_url = None;
+                    self.open_added_url(new, ctx);
+                }
                 Outcome::Done(new) if new.url.scheme() == "magnet" => {
                     self.add_url = None;
                     self.open_torrent_dialog(Some(new.url.to_string()), ctx);
@@ -24011,7 +24092,9 @@ impl App {
         // The freeze watchdog times this as it times `ui` (crash.rs): a command or the clock
         // that hangs is reported too, minimized or not (#202).
         crate::crash::logic_begin();
-        self.initialize_category_folders(ctx);
+        if !cfg!(feature = "lite") {
+            self.initialize_category_folders(ctx);
+        }
         // Windows' "Animation effects" followed (#2188).
         #[cfg(windows)]
         crate::theme::follow_motion(ctx);

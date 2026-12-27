@@ -260,6 +260,11 @@ fn the_edge_addons_copy_is_served() {
         "chrome-extension://hboeebimpjfagammfmiepdadlgmoddag/",
         &[serde_json::json!({ "rules": true, "userAgent": UA })],
     );
+    if cfg!(feature = "lite") {
+        assert!(!ok && replies.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
     assert!(ok, "refused: {replies:?}");
     assert_eq!(
         replies.first().map(|r| &r["ok"]),
@@ -362,7 +367,12 @@ fn registering_needs_no_reg_exe() {
             ),
         )
     };
-    let entry = |key: &str| format!(r"HKCU\{test_key}\user\{key}\com.misterdownloadmanager.host");
+    let entry = |key: &str| {
+        format!(
+            r"HKCU\{test_key}\user\{key}\{}",
+            mdm_ipc::browsers::HOST_NAME
+        )
+    };
     let chrome = entry(r"Software\Google\Chrome\NativeMessagingHosts");
     let firefox = entry(r"Software\Mozilla\NativeMessagingHosts");
     let offer = format!(
@@ -387,7 +397,7 @@ fn registering_needs_no_reg_exe() {
     let _ = std::fs::remove_dir_all(&data);
 
     assert!(ok, "--register failed without reg.exe: {said}");
-    let manifest = dir.join("com.misterdownloadmanager.host.json");
+    let manifest = dir.join(mdm_ipc::browsers::HOST_MANIFEST);
     assert!(
         found
             .0
@@ -395,20 +405,24 @@ fn registering_needs_no_reg_exe() {
             .is_some_and(|v| v.contains(&*manifest.to_string_lossy())),
         "Chrome's entry: {found:?}"
     );
-    assert!(
-        found
-            .1
-            .as_deref()
-            .is_some_and(|v| v.contains("com.misterdownloadmanager.host.firefox.json")),
-        "Firefox's entry: {found:?}"
-    );
-    assert!(
-        found
-            .2
-            .as_deref()
-            .is_some_and(|v| v.contains("clients2.google.com/service/update2/crx")),
-        "Chrome's offer of the store's extension: {found:?}"
-    );
+    if cfg!(feature = "lite") {
+        assert!(found.1.is_none() && found.2.is_none());
+    } else {
+        assert!(
+            found
+                .1
+                .as_deref()
+                .is_some_and(|v| v.contains("com.misterdownloadmanager.host.firefox.json")),
+            "Firefox's entry: {found:?}"
+        );
+        assert!(
+            found
+                .2
+                .as_deref()
+                .is_some_and(|v| v.contains("clients2.google.com/service/update2/crx")),
+            "Chrome's offer of the store's extension: {found:?}"
+        );
+    }
     assert!(
         unregistered,
         "--unregister failed without reg.exe: {said_after}"
@@ -454,7 +468,7 @@ fn zen_and_helium_alone_are_registered() {
     };
     host("--register");
     let manifest = |dir: &std::path::Path| -> serde_json::Value {
-        let file = dir.join("com.misterdownloadmanager.host.json");
+        let file = dir.join(mdm_ipc::browsers::HOST_MANIFEST);
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap()
     };
     assert!(manifest(&mozilla_hosts)["allowed_extensions"].is_array());
@@ -467,7 +481,11 @@ fn zen_and_helium_alone_are_registered() {
         "oogbclbbninliongijffeeggalppliok",
     ] {
         let origin = serde_json::json!(format!("chrome-extension://{id}/"));
-        assert!(origins.as_array().unwrap().contains(&origin), "{origins}");
+        assert_eq!(
+            origins.as_array().unwrap().contains(&origin),
+            !cfg!(feature = "lite") || id == mdm_ipc::extension::UNPACKED_ID,
+            "{origins}"
+        );
     }
     // #685: Helium offers the store's extension at its next start, from its own folder, through
     // its own services (its name for the store; Google's answers it "no update").
@@ -480,7 +498,7 @@ fn zen_and_helium_alone_are_registered() {
     );
     host("--unregister");
     for dir in [&mozilla_hosts, &helium_hosts] {
-        assert!(!dir.join("com.misterdownloadmanager.host.json").exists());
+        assert!(!dir.join(mdm_ipc::browsers::HOST_MANIFEST).exists());
     }
     assert!(!offer.exists());
     let _ = std::fs::remove_dir_all(&home);
@@ -515,7 +533,7 @@ fn brave_origin_alone_is_registered() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    let file = hosts.join("com.misterdownloadmanager.host.json");
+    let file = hosts.join(mdm_ipc::browsers::HOST_MANIFEST);
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(
@@ -618,13 +636,13 @@ fn a_start_takes_only_a_registration_that_leads_nowhere() {
     let home = data_dir("repair", serde_json::json!({}));
     let (_, hosts) = chrome_dirs(&home);
     std::fs::create_dir_all(&hosts).unwrap();
-    let file = hosts.join("com.misterdownloadmanager.host.json");
+    let file = hosts.join(mdm_ipc::browsers::HOST_MANIFEST);
     let other = home.join("other-copy/misterdownloadmanager-nmhost");
     std::fs::create_dir_all(other.parent().unwrap()).unwrap();
     std::fs::write(&other, b"#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
     let theirs = serde_json::json!({
-        "name": "com.misterdownloadmanager.host",
+        "name": mdm_ipc::browsers::HOST_NAME,
         "path": other,
         "type": "stdio",
         "allowed_origins": [],
@@ -690,5 +708,19 @@ fn explicit_magnet_reaches_app_and_implicit_is_refused() {
     assert_eq!(sent["url"], magnet);
     assert_ne!(sent["browser_handoff"], true);
     assert!(app.try_recv().is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "lite")]
+#[test]
+fn chrome_download_reaches_the_app_without_a_suffix() {
+    let dir = data_dir("chrome-download", serde_json::json!({}));
+    let app = fake_app(&dir, "ok");
+    let request = serde_json::json!({"chromeDownload":true,"url":"https://a.test/export","userAgent":UA,"filename":"report","size":1,"cookies":"test=example"});
+    let (replies, ok) = run(&dir, CALLER, &[request]);
+    assert!(ok && replies[0]["ok"] == true, "{replies:?}");
+    let command = app.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(command["name"], "report");
+    assert_eq!(command["cookies"], "test=example", "{command}");
     let _ = std::fs::remove_dir_all(&dir);
 }

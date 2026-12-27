@@ -13,6 +13,7 @@ name = "misterdownloadmanager"
 path = "src/main.rs"
 
 [features]
+lite = ["mdm-ipc/lite"]
 default = ["browser-connection"]
 # The engine's browser-like connection (#668), for sites that refuse MDM's own as a program's.
 # Built from BoringSSL's C sources: tools/dev/check-cross.ps1, which can't cross-compile those,

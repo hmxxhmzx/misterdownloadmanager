@@ -86,7 +86,8 @@ fn catalogs() {
             };
             // `en.tsv` lists the source texts (for translators and checks); English needs no
             // catalog at run time. `languages.tsv` is the list of languages, not a catalog.
-            if stem == "en" || stem == "languages" {
+            if stem == "en" || stem == "languages" || (cfg!(feature = "lite") && stem != "zh-hans")
+            {
                 continue;
             }
             println!("cargo:rerun-if-changed={}", path.display());
@@ -213,6 +214,9 @@ fn languages(root: &std::path::Path) {
         let cols: Vec<&str> = line.split('\t').collect();
         assert_eq!(cols.len(), header.len(), "i18n/languages.tsv: {line}");
         let col = |name: &str| cols[header.iter().position(|h| *h == name).expect(name)];
+        if cfg!(feature = "lite") && !matches!(col("code"), "en" | "zh-hans") {
+            continue;
+        }
         let flag = flags.join(format!("{}.svg", col("flag")));
         assert!(flag.exists(), "missing flag {}", flag.display());
         let flag = flag.canonicalize().unwrap_or(flag);

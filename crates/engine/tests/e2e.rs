@@ -1368,6 +1368,20 @@ async fn a_busy_servers_retry_after_is_waited_out() {
 }
 
 #[tokio::test]
+async fn range_forbidden_keeps_the_plain_get() {
+    let s = server("reject_range=true&rate=4M").await;
+    let (log, size) = fetch(&s, "/gen/5M?seed=97", 97, fast_opts()).await;
+    assert_eq!(size, 5 << 20);
+    assert!(log.iter().any(|e| e.range.is_some() && e.status == 403));
+    assert_eq!(
+        log.iter()
+            .filter(|e| e.range.is_none() && e.outcome == "complete")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn no_range_server_uses_one_connection() {
     // Rate-limited: unlimited, the 200 sent to a range attempt can fit whole into the socket
     // buffers before the engine drops it, and the server logs it complete (macOS runners). The

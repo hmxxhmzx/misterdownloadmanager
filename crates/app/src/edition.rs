@@ -15,7 +15,7 @@
 pub const PLAY: bool = cfg!(feature = "play");
 
 /// Whether MDM may update itself, or its helper programs, from outside the store it came from.
-pub const SELF_UPDATE: bool = !PLAY;
+pub const SELF_UPDATE: bool = !PLAY && !cfg!(feature = "lite");
 
 /// Whether MDM looks for its new versions by itself (Help → Check for updates' automatic check,
 /// which offers the desktop's installers; on Android the full edition's own updater,
@@ -25,7 +25,7 @@ pub const UPDATE_CHECK: bool = SELF_UPDATE;
 /// Whether the phone's browser takes a page's Click'n'Load links (Settings → Link grabber, off
 /// until turned on). Not in the Play edition: the link sites that offer the button are mostly ones
 /// Play's rules on other people's work would hold against the app that serves them.
-pub const CLICK_N_LOAD: bool = !PLAY;
+pub const CLICK_N_LOAD: bool = !PLAY && !cfg!(feature = "lite");
 
 /// This build's edition, as the remote control tells a paired MDM (#2141): a computer sending
 /// the Play edition a YouTube download hands over its file instead.

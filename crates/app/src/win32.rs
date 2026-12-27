@@ -10103,7 +10103,14 @@ fn run_value() -> Option<String> {
             .ok()
             .filter(|v| v.starts_with("MisterDownloadManagerTest"));
     }
-    Some("MisterDownloadManager".to_owned())
+    Some(
+        if cfg!(feature = "lite") {
+            "MisterDownloadManagerLite"
+        } else {
+            "MisterDownloadManager"
+        }
+        .to_owned(),
+    )
 }
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";

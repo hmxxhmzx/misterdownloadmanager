@@ -554,7 +554,14 @@ impl Native {
         let mut add = |m: &Menu, label: &'static str, cmd: TrayCmd| {
             let item = MenuItem::new(crate::i18n::t(label), true, None);
             items.push((item.id().clone(), cmd));
-            m.append(&item).ok();
+            if !cfg!(feature = "lite")
+                || matches!(
+                    cmd,
+                    TrayCmd::Show | TrayCmd::AddUrl | TrayCmd::Options | TrayCmd::Exit
+                )
+            {
+                m.append(&item).ok();
+            }
             labels.push((Entry::Item(item.clone()), label));
             item
         };
@@ -579,7 +586,9 @@ impl Native {
         let downloads_label = mark("Downloads in progress");
         let downloads = Submenu::new(crate::i18n::t(downloads_label), false);
         #[cfg(not(target_os = "macos"))]
-        menu.append(&downloads).ok();
+        if !cfg!(feature = "lite") {
+            menu.append(&downloads).ok();
+        }
         menu.append(&PredefinedMenuItem::separator()).ok();
         let limiter_label = mark("Speed Limiter");
         let limiter_menu = Submenu::new(crate::i18n::t(limiter_label), true);
@@ -591,7 +600,9 @@ impl Native {
         let limiter_off = CheckMenuItem::new(crate::i18n::t(off_label), true, !limiter, None);
         limiter_menu.append(&limiter_on).ok();
         limiter_menu.append(&limiter_off).ok();
-        menu.append(&limiter_menu).ok();
+        if !cfg!(feature = "lite") {
+            menu.append(&limiter_menu).ok();
+        }
         // i18n: noun: opens the Scheduler (the tool that starts queues on time)
         add(&menu, mark("Scheduler"), TrayCmd::Scheduler);
         let start_queue = add(

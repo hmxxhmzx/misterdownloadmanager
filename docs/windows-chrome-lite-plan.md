@@ -1,6 +1,6 @@
 # Windows 精简版 MDM 开发方案
 
-**本方案仍是草案，尚未实施。** 本文记录下一版的范围、原版代码入口和验收条件。现有 Lite 1.0 / 1.1 发布包无法用于验收本方案。
+**开发中，Windows 与 Chrome 实机验收待完成。** 本文记录下一版的范围、原版代码入口和验收条件。现有 Lite 1.0 / 1.1 发布包无法用于验收本方案。
 
 **核心验收条件**
 
@@ -122,3 +122,17 @@
 - 核对 README、扩展说明与实际能力一致。明确区分已通过、失败、尚未验证和 Chrome 保留的场景。旧版测试结果不沿用。
 - 公开仓库与发布包仅含必要内容。检查 Git 提交身份、符号文件、构建路径、扩展密钥、日志、截图和测试数据。不得包含真实账号、私钥、浏览器配置、授权信息、个人路径或真实下载历史。
 - Windows 实机关键用例尤其是 A04、A05、A06 未通过前，不将新版标记为可用或发布成品。
+
+### 2026-12-27 开发记录
+
+使用 Rust 工作区的 `lite` 功能，构建入口见 [README](../README.md)。保留原版引擎的调度策略。旧客户端、其他浏览器脚本和其余语言不进入 Windows 打包清单。以下检查在 Linux 上执行。
+
+| 检查 | 结果 |
+| --- | --- |
+| `node tools/extension/lite-test.mjs` | 模拟 Chrome 事件，检查交接确认、拒绝、宿主离线、Cookie 和排除场景。通过。 |
+| `cargo test --locked -p mdm-nmhost --features lite` | 40 项单元测试和 14 项集成测试通过。包含真实宿主进程向模拟应用提交带测试 Cookie 的无后缀文件。 |
+| `cargo test --locked -p mdm-engine --no-default-features --test e2e -- no_range_server_uses_one_connection a_server_without_ranges_sends_the_file_once a_cdn_ignoring_the_first_range_stays_segmented range_forbidden_keeps_the_plain_get` | 四项通过。新增场景在普通 GET 成功、Range 返回 403 时核对文件字节。 |
+| `cargo test --locked -p mdm-engine --no-default-features --test e2e -- cookie range` | 扩展到 16 项，包含上述 4 项及跨站、重定向和 HTTPS 降级时的 Cookie 隔离。全部通过。 |
+| `cargo check --locked -p mdm-app -p mdm-nmhost --no-default-features --features lite --target x86_64-pc-windows-gnu` | Windows 目标交叉检查通过。未启用默认的浏览器连接特性，未链接或运行 Windows 程序。 |
+
+仍需验证 MSVC 默认特性构建、安装与卸载、托盘与弹窗、任务重启后的隐私、真实 Chrome 交接及取消时序。未完成的原版模块裁剪、快捷键和布局复核继续按 A01–A10 跟踪。

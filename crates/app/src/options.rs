@@ -812,9 +812,16 @@ impl OptionsDialog {
             const ORDER: [usize; 12] = [0, 1, 2, 3, 4, 11, 5, 6, 7, 8, 9, 10];
             let at = ORDER.iter().position(|p| *p == self.page).unwrap_or(0);
             let by_key = winui::tab_keys(ui, ORDER.len(), at).map(|i| ORDER[i]);
-            let tabbed = if phone { None } else { tabs(ui, o, self.page) };
+            let tabbed = if phone || cfg!(feature = "lite") {
+                None
+            } else {
+                tabs(ui, o, self.page)
+            };
             if let Some(p) = tabbed.or(by_key) {
                 self.page = p;
+            }
+            if cfg!(feature = "lite") {
+                self.page = 4;
             }
             match self.page {
                 0 => self.general(ui, o),

@@ -2356,14 +2356,15 @@ impl AddUrl {
                     self.auth,
                     true,
                 );
-                // A web page's files to pick from, instead of the page (`crate::pagefiles`).
-                winui::checkbox(
-                    ui,
-                    o + at.page_files,
-                    &mut self.page_files,
-                    crate::pagefiles::TICK_LABEL,
-                    true,
-                );
+                if !cfg!(feature = "lite") {
+                    winui::checkbox(
+                        ui,
+                        o + at.page_files,
+                        &mut self.page_files,
+                        crate::pagefiles::TICK_LABEL,
+                        true,
+                    );
+                }
 
                 let (ok, cancel) = {
                     (
@@ -2425,19 +2426,7 @@ impl AddUrl {
                 }
                 // While the page is read, OK waits: pressed again, it would read it twice.
                 if !self.reading && (ok || (enter && !list_was_open)) {
-                    match self.typed() {
-                        // A site this edition doesn't download from (edition.rs): why, here.
-                        Ok(url) if crate::edition::refused(url.as_str()).is_some() => {
-                            self.error = crate::edition::refused(url.as_str());
-                        }
-                        Ok(url) if mdm_engine::supported(&url) || url.scheme() == "magnet" => {
-                            return Outcome::Done(NewUrl {
-                                url,
-                                login: self.typed_login(),
-                            });
-                        }
-                        _ => self.error = Some(crate::i18n::t("Invalid address").into()),
-                    }
+                    return self.go_on();
                 }
                 Outcome::Open
             },
@@ -2450,6 +2439,9 @@ impl AddUrl {
             // A site this edition doesn't download from (edition.rs): why, here.
             Ok(url) if crate::edition::refused(url.as_str()).is_some() => {
                 self.error = crate::edition::refused(url.as_str());
+            }
+            Ok(url) if cfg!(feature = "lite") && !matches!(url.scheme(), "http" | "https") => {
+                self.error = Some(crate::i18n::t("Invalid address").into());
             }
             Ok(url) if mdm_engine::supported(&url) || url.scheme() == "magnet" => {
                 return Outcome::Done(NewUrl {
@@ -4001,27 +3993,29 @@ impl FileInfo {
                         winui::error_frame(&p, url_rc);
                     }
 
-                    // i18n: noun: label before the list of categories
-                    lay.category_label.draw(&p, o, crate::i18n::t("Category"));
                     let cat_rect = lay.category.translate(v);
-                    let shown = self.category.shown();
-                    // Its icon, the Categories tree's (#2008).
-                    let icon = winui::ItemIcon::Shell(self.category.icon());
-                    let cat = winui::combo_icon(ui, cat_rect, &shown, Some(&icon), "category");
-                    if cat.clicked()
-                        || winui::combo_keys(ui, &cat)
-                        || winui::take_open_for_shot("category")
-                    {
-                        self.category_open = !self.category_open;
+                    if !cfg!(feature = "lite") {
+                        // i18n: noun: label before the list of categories
+                        lay.category_label.draw(&p, o, crate::i18n::t("Category"));
+                        let shown = self.category.shown();
+                        // Its icon, the Categories tree's (#2008).
+                        let icon = winui::ItemIcon::Shell(self.category.icon());
+                        let cat = winui::combo_icon(ui, cat_rect, &shown, Some(&icon), "category");
+                        if cat.clicked()
+                            || winui::combo_keys(ui, &cat)
+                            || winui::take_open_for_shot("category")
+                        {
+                            self.category_open = !self.category_open;
+                        }
+                        // "+": a new category (the app's category window).
+                        let new_category =
+                            winui::small_button(ui, lay.new_category.translate(v), "+");
+                        winui::name(&new_category, crate::i18n::t("Add category"));
+                        if new_category.clicked() {
+                            self.new_category = true;
+                        }
                     }
                     let category_was_open = self.category_open;
-                    // "+": a new category (the app's category window).
-                    let new_category = winui::small_button(ui, lay.new_category.translate(v), "+");
-                    winui::name(&new_category, crate::i18n::t("Add category"));
-                    if new_category.clicked() {
-                        self.new_category = true;
-                    }
-
                     // Save As in two boxes (#2488): Save to, its folder (the folders saved to
                     // before, "..."), and File name under it. Each typed in makes Save As anew.
                     let whole = self.dest().display().to_string();
@@ -4121,25 +4115,26 @@ impl FileInfo {
                         self.set_saved(&path, replace);
                     }
 
-                    let caption = crate::i18n::fmt(
-                        crate::i18n::t("Remember this path for \"{category}\" category"),
-                        &[("category", &self.folder_category().shown())],
-                    );
-                    if let Some(group) = lay.group {
-                        let gap_end = o.x + 122.0 + winui::text_width(&p, &caption) + 5.0;
-                        winui::group_box(&p, group.translate(v), Some((o.x + 104.0, gap_end)));
+                    if !cfg!(feature = "lite") {
+                        let caption = crate::i18n::fmt(
+                            crate::i18n::t("Remember this path for \"{category}\" category"),
+                            &[("category", &self.folder_category().shown())],
+                        );
+                        if let Some(group) = lay.group {
+                            let gap_end = o.x + 122.0 + winui::text_width(&p, &caption) + 5.0;
+                            winui::group_box(&p, group.translate(v), Some((o.x + 104.0, gap_end)));
+                        }
+                        winui::checkbox(ui, o + lay.remember, &mut self.remember, &caption, true);
+                        let folder = format_remembered_folder(
+                            &self.folder_of(self.category),
+                            std::path::MAIN_SEPARATOR,
+                        );
+                        let folder_rc = lay.folder.translate(v);
+                        // Greyed as IDM shows it, and still selected and copied (D2527).
+                        let folder_resp =
+                            winui::readonly_greyed(ui, folder_rc, &folder, "remembered-folder");
+                        winui::name(&folder_resp, crate::i18n::t("Category folder"));
                     }
-                    winui::checkbox(ui, o + lay.remember, &mut self.remember, &caption, true);
-                    let folder = format_remembered_folder(
-                        &self.folder_of(self.category),
-                        std::path::MAIN_SEPARATOR,
-                    );
-                    let folder_rc = lay.folder.translate(v);
-                    // Greyed as IDM shows it, and still selected and copied (D2527).
-                    let folder_resp =
-                        winui::readonly_greyed(ui, folder_rc, &folder, "remembered-folder");
-                    winui::name(&folder_resp, crate::i18n::t("Category folder"));
-
                     // i18n: noun: label before a free-text box describing the file
                     lay.description_label
                         .draw(&p, o, crate::i18n::t("Description"));
@@ -4238,8 +4233,9 @@ impl FileInfo {
                             )[..] else {
                                 unreachable!("three buttons")
                             };
-                            [later_at, start_at, cancel_at]
-                                .map(|(x, w)| r(o, x, 206.0 + NAME_ROW + dy + h, w, 21.0))
+                            [later_at, start_at, cancel_at].map(|(x, w)| {
+                                r(o, x, 206.0 + NAME_ROW + dy + h - OMITTED_HEIGHT, w, 21.0)
+                            })
                         }
                     };
                     let later =
@@ -4324,35 +4320,37 @@ impl FileInfo {
                         },
                         |b| b.translate(v),
                     );
-                    // A ZIP on a server that sends parts: its files to pick (#1775, Zip preview).
-                    // Greyed, with why, while that is being asked and where it can't be; greyed for
-                    // every other type.
-                    let kind = match &zip_state {
-                        Some(Ok(())) => ButtonKind::Normal,
-                        _ => ButtonKind::Disabled,
-                    };
-                    let preview = winui::button(
-                        ui, preview_rc,
-                        // i18n: verb: Download File Info's button; for a ZIP, it lists the files inside it to pick those to download (#1775)
-                        "Preview", kind, false, None,
-                    );
-                    let tip = match &zip_state {
-                        Some(Ok(())) => crate::i18n::t(
-                            // i18n: tooltip of Download File Info's Preview button for a ZIP (#1775): it lists the files inside, to download only some of them
-                            "List the files inside the ZIP and pick those to download",
-                        )
-                        .to_owned(),
-                        Some(Err(why)) => why.clone(),
-                        // i18n: tooltip of the greyed Preview button in Download File Info
-                        None => crate::i18n::t("Preview isn't available yet").to_owned(),
-                    };
-                    if preview.on_hover_text(tip).clicked() && kind == ButtonKind::Normal {
-                        open_zip = true;
+                    if !cfg!(feature = "lite") {
+                        // A ZIP on a server that sends parts: its files to pick (#1775, Zip preview).
+                        // Greyed, with why, while that is being asked and where it can't be; greyed for
+                        // every other type.
+                        let kind = match &zip_state {
+                            Some(Ok(())) => ButtonKind::Normal,
+                            _ => ButtonKind::Disabled,
+                        };
+                        let preview = winui::button(
+                            ui, preview_rc,
+                            // i18n: verb: Download File Info's button; for a ZIP, it lists the files inside it to pick those to download (#1775)
+                            "Preview", kind, false, None,
+                        );
+                        let tip = match &zip_state {
+                            Some(Ok(())) => crate::i18n::t(
+                                // i18n: tooltip of Download File Info's Preview button for a ZIP (#1775): it lists the files inside, to download only some of them
+                                "List the files inside the ZIP and pick those to download",
+                            )
+                            .to_owned(),
+                            Some(Err(why)) => why.clone(),
+                            // i18n: tooltip of the greyed Preview button in Download File Info
+                            None => crate::i18n::t("Preview isn't available yet").to_owned(),
+                        };
+                        if preview.on_hover_text(tip).clicked() && kind == ButtonKind::Normal {
+                            open_zip = true;
+                        }
                     }
                     // Send to (#2141): to a paired phone or computer instead of this one, under
                     // Preview (this desktop layout only).
                     let mut send_pick = None;
-                    if !self.peers.is_empty() {
+                    if !cfg!(feature = "lite") && !self.peers.is_empty() {
                         let names: Vec<&str> = self.peers.iter().map(|(n, _)| n.as_str()).collect();
                         // i18n: Download File Info's button: a menu of the paired phones and computers to send this download to
                         let label = crate::i18n::mark("Send to");
@@ -4969,6 +4967,13 @@ struct FileInfoLayout {
 /// The File name row's height in Download File Info (#2488): what is under Save to moves down
 /// by it, and the window is as much taller than IDM's.
 const NAME_ROW: f32 = 27.0;
+// Remove the category row and the remembered-folder group in Lite.
+const CATEGORY_HEIGHT: f32 = if cfg!(feature = "lite") { 27.0 } else { 0.0 };
+const OMITTED_HEIGHT: f32 = if cfg!(feature = "lite") {
+    NAME_ROW + 57.0
+} else {
+    0.0
+};
 
 impl FileInfoLayout {
     /// `g`: what the user widened the window by (#2488): the boxes widen by it (`cx` and `wide`
@@ -4986,11 +4991,11 @@ impl FileInfoLayout {
         let n = NAME_ROW;
         let url = r(o, 96.0, 5.0, 366.0 + g, 23.0);
         let category = r(o, 96.0, 36.0, 174.0, 21.0);
-        let save = r(o, 96.0, 63.0, 335.0 + g, 21.0);
-        let name = r(o, 96.0, 63.0 + n, 366.0 + g, 21.0);
-        let description = r(o, 96.0, 148.0 + n, 366.0 + g, 23.0);
+        let save = r(o, 96.0, 63.0 - CATEGORY_HEIGHT, 335.0 + g, 21.0);
+        let name = r(o, 96.0, 63.0 - CATEGORY_HEIGHT + n, 366.0 + g, 21.0);
+        let description = r(o, 96.0, 148.0 + n - OMITTED_HEIGHT, 366.0 + g, 23.0);
         FileInfoLayout {
-            client: [570.0 + wide, 234.0 + n + dy],
+            client: [570.0 + wide, 234.0 + n - OMITTED_HEIGHT + dy],
             url_label: label(88.0, url),
             url,
             category_label: label(88.0, category),
@@ -4998,7 +5003,7 @@ impl FileInfoLayout {
             new_category: r(o, 276.0, 35.0, 22.0, 21.0),
             save_label: label(88.0, save),
             save,
-            browse: r(o, 439.0 + g, 64.0, 22.0, 21.0),
+            browse: r(o, 439.0 + g, 64.0 - CATEGORY_HEIGHT, 22.0, 21.0),
             name_label: label(88.0, name),
             name,
             group: Some(r(o, 96.0, 97.0 + n, 366.0 + g, 45.0)),
@@ -5006,14 +5011,14 @@ impl FileInfoLayout {
             folder: r(o, 104.0, 112.0 + n, 348.0 + g, 23.0),
             description_label: label(88.0, description),
             description,
-            through: vec2(96.0, 186.0 + n + h),
+            through: vec2(96.0, 186.0 + n - OMITTED_HEIGHT + h),
             // Beside a line of text (whereis::line), on its baseline.
             server_label: LabelAt {
                 x: 88.0,
-                y: 193.0 + n + dy + h,
+                y: 193.0 + n - OMITTED_HEIGHT + dy + h,
                 right: true,
             },
-            server: egui::pos2(96.0, 193.0 + n + dy + h),
+            server: egui::pos2(96.0, 193.0 + n - OMITTED_HEIGHT + dy + h),
             right: 462.0 + g,
             buttons: None,
             icon: vec2(500.0 + cx, 45.0),
@@ -11124,7 +11129,7 @@ mod tests {
     #[test]
     fn file_info_has_a_file_name_row_and_its_last_rows_follow_its_height() {
         let at = FileInfoLayout::desktop(0.0, 0.0, 0.0, 0.0, 0.0);
-        assert_eq!(at.client, [570.0, 234.0 + NAME_ROW]);
+        assert_eq!(at.client, [570.0, 234.0 + NAME_ROW - OMITTED_HEIGHT]);
         assert_eq!(at.name.top() - at.save.top(), NAME_ROW);
         assert_eq!(at.name.left(), at.save.left());
         assert_eq!(at.name.right(), at.url.right());

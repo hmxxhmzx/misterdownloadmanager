@@ -647,6 +647,9 @@ pub fn data_dir() -> Option<PathBuf> {
             return Some(dir);
         }
         let base = dirs::data_dir()?;
+        if cfg!(feature = "lite") {
+            return Some(base.join("misterdownloadmanager-lite"));
+        }
         let dir = base.join("misterdownloadmanager");
         let legacy = base.join("idmnext");
         if !dir.exists() && legacy.is_dir() {

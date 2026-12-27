@@ -1478,6 +1478,42 @@ impl Settings {
         self.category_dir(self.folder_category(cat), downloads)
     }
 
+    pub fn apply_lite_profile(&mut self) {
+        self.torrent_save_file = true;
+        self.only_add_to_queue = false;
+        self.add_url_page_files = false;
+        self.extract_auto = false;
+        self.one_folder = true;
+        self.change_folder_on_last = true;
+        self.category_change_folder.clear();
+        self.show_categories = false;
+        self.show_start_dialog = true;
+        self.show_progress = true;
+        self.show_progress_minimized = false;
+        self.tray_icon = true;
+        self.tray_panel = false;
+        self.close_to_tray = true;
+        self.minimize_to_tray = true;
+        self.language_asked = true;
+        self.helpers_asked = true;
+        self.software_renderer_asked = true;
+        if !matches!(self.language.as_deref(), None | Some("en" | "zh-hans")) {
+            self.language = Some("en".into());
+        }
+        self.clipboard_autostart = false;
+        self.extension_never_ask = true;
+        self.capture_opened = false;
+        self.video_panel = false;
+        self.update_check = false;
+        self.remote_on = false;
+        self.automation_api = false;
+        self.aria2_on = false;
+        self.cnl_on = false;
+        self.torrent_watch_dir.clear();
+        self.torrent_associations = Some(false);
+        self.torrent_no_magnets = true;
+    }
+
     /// The category whose folder a new download of `cat` takes and "Remember this path"
     /// changes: `cat` itself, or General with one folder for every download (#1973).
     pub fn folder_category(&self, cat: crate::model::Category) -> crate::model::Category {

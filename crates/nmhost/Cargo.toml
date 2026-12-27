@@ -12,6 +12,9 @@ publish.workspace = true
 name = "misterdownloadmanager-nmhost"
 path = "src/main.rs"
 
+[features]
+lite = ["mdm-ipc/lite"]
+
 [dependencies]
 mdm-ipc.workspace = true
 serde.workspace = true

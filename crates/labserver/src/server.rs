@@ -2288,6 +2288,11 @@ pub(crate) async fn serve(
         UNIX_EPOCH + Duration::from_secs(1_790_000_000 + generation * 60 + node * 12),
     );
 
+    if f.reject_range == Some(true) && entry.range.is_some() {
+        drop(slot);
+        shared.record(entry, 403, "error");
+        return StatusCode::FORBIDDEN.into_response();
+    }
     // Decide the byte range to send.
     let if_range_ok = entry
         .if_range

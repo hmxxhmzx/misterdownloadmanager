@@ -32,6 +32,19 @@ impl App {
                     ((icon, label, enabled, None), cmd)
                 }
             })
+            .filter(|(_, cmd)| {
+                !cfg!(feature = "lite")
+                    || matches!(
+                        cmd,
+                        Cmd::AddUrl
+                            | Cmd::Resume
+                            | Cmd::Stop
+                            | Cmd::StopAll
+                            | Cmd::Remove
+                            | Cmd::DeleteCompleted
+                            | Cmd::Options
+                    )
+            })
             .collect()
     }
 

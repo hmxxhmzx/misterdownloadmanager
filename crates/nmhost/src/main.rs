@@ -130,6 +130,7 @@ struct Message {
     /// The user asked for this download (right-click → Download with Mister Download Manager):
     /// Options' automatic-capture rules don't apply, as IDM's "Download with IDM" takes any link.
     explicit: bool,
+    chrome_download: bool,
     /// May the download button show over videos on page `url`? With `referrer`: the tab's
     /// address, when `url` is a frame embedded from another page (its site counts too, #532).
     panel: bool,
@@ -1167,19 +1168,20 @@ fn verdict(
     if m.explicit {
         return Ok(());
     }
+    let check_type = !(cfg!(feature = "lite") && m.chrome_download);
     let (name, browser) = (file_name_of(m), browser(m));
     let page = m.referrer.as_deref();
-    rules.accepts(&m.url, &name, browser, page)?;
+    rules.accepts_download(&m.url, &name, browser, page, check_type)?;
     // A .torrent only its type tells (a name of another listed type), as the app's Add torrent
     // would take it (#1058).
     if !rules.takes_torrents() && mdm_ipc::capture::is_torrent(&m.url, &name, m.mime.as_deref()) {
         return Err(mdm_ipc::capture::Declined::Torrents);
     }
-    if rules.too_small(m.size) {
+    if check_type && rules.too_small(m.size) {
         return Err(mdm_ipc::capture::Declined::Small);
     }
     match m.final_url.as_deref().filter(|f| *f != m.url) {
-        Some(f) => rules.accepts(f, &name, browser, page),
+        Some(f) => rules.accepts_download(f, &name, browser, page, check_type),
         None => Ok(()),
     }
 }
@@ -1506,13 +1508,21 @@ fn this_program() -> Result<PathBuf, String> {
 
 /// The manifest Chromium browsers read: the host (`program`) may serve our extension's origin
 /// only.
+fn allowed_ids() -> Vec<&'static str> {
+    if cfg!(feature = "lite") {
+        vec![mdm_ipc::extension::UNPACKED_ID]
+    } else {
+        chromium_ids()
+    }
+}
+
 fn chromium_manifest(program: &std::path::Path) -> serde_json::Value {
     serde_json::json!({
         "name": HOST_NAME,
         "description": "Mister Download Manager",
         "path": program,
         "type": "stdio",
-        "allowed_origins": chromium_ids().into_iter().map(origin).collect::<Vec<_>>(),
+        "allowed_origins": allowed_ids().into_iter().map(origin).collect::<Vec<_>>(),
     })
 }
 
@@ -1572,8 +1582,8 @@ fn origin(id: &str) -> String {
 /// (unpacked or from the store); Firefox passes the manifest's path, then the add-on ID.
 fn our_caller(args: &[String]) -> bool {
     args.first()
-        .is_some_and(|a| chromium_ids().iter().any(|id| *a == origin(id)))
-        || args.get(1).is_some_and(|a| a == FIREFOX_ID)
+        .is_some_and(|a| allowed_ids().iter().any(|id| *a == origin(id)))
+        || (!cfg!(feature = "lite") && args.get(1).is_some_and(|a| a == FIREFOX_ID))
 }
 
 /// Windows: the manifest beside this exe that a browser of `family` reads, written when it isn't
@@ -1684,11 +1694,18 @@ fn register(all_users: bool) -> Result<(), String> {
         RegView::User
     };
     for (key, family) in WINDOWS_HOST_KEYS {
+        if cfg!(feature = "lite") && key != r"Software\Google\Chrome\NativeMessagingHosts" {
+            continue;
+        }
         let manifest = own_manifest(family)?;
         reg_point(view, key, &manifest)?;
         if all_users {
             clear_32_bit(key, &manifest)?;
         }
+    }
+    if cfg!(feature = "lite") {
+        println!("registered {HOST_NAME} for Chrome");
+        return Ok(());
     }
     // Chrome offers the store's extension once it is listed (never a placeholder ID).
     if let Some(id) = store_id() {
@@ -1726,6 +1743,9 @@ fn repair() -> Result<(), String> {
     };
     let mut repaired = 0;
     for (key, family) in WINDOWS_HOST_KEYS {
+        if cfg!(feature = "lite") && key != r"Software\Google\Chrome\NativeMessagingHosts" {
+            continue;
+        }
         let entries = HostEntries {
             user: holder(RegView::User, key),
             machine32: holder(RegView::Machine32, key),
@@ -1769,6 +1789,17 @@ fn unregister(all_users: bool) -> Result<(), String> {
     };
     let dir = exe_dir()?;
     for (key, family) in WINDOWS_HOST_KEYS {
+        if cfg!(feature = "lite") && key != r"Software\Google\Chrome\NativeMessagingHosts" {
+            continue;
+        }
+        if cfg!(feature = "lite") {
+            let own = dir.join(format!("{HOST_NAME}.json"));
+            if !reg_value(view, key)
+                .is_some_and(|value| mdm_ipc::browsers::registered_manifest(&value) == own)
+            {
+                continue;
+            }
+        }
         let entry = format!(r"{key}\{HOST_NAME}");
         let _ = reg_remove(&reg_place(view, &entry));
         // #1688: and the computer's 32-bit one, when it names this copy's manifest.
@@ -1782,6 +1813,10 @@ fn unregister(all_users: bool) -> Result<(), String> {
         {
             let _ = reg_remove(&reg_place(RegView::Machine32, &entry));
         }
+    }
+    if cfg!(feature = "lite") {
+        let _ = std::fs::remove_file(dir.join(format!("{HOST_NAME}.json")));
+        return Ok(());
     }
     let external = if all_users {
         RegView::Machine32
@@ -2150,7 +2185,7 @@ mod tests {
     /// The Chrome Web Store's copy, Edge Add-ons' and the app folder's (unpacked) all connect,
     /// and all are served: the manifest's allowed_origins and the host's own caller check agree.
     #[test]
-    fn store_and_unpacked_extensions_both_allowed() {
+    fn only_the_editions_extensions_are_allowed() {
         let manifest = chromium_manifest(&this_program().unwrap());
         for id in [
             "ejoleppdfgjdndddcjoehopknmlglojp",
@@ -2158,14 +2193,16 @@ mod tests {
             "oogbclbbninliongijffeeggalppliok",
         ] {
             let o = format!("chrome-extension://{id}/");
-            assert!(
+            let allowed = !cfg!(feature = "lite") || id == mdm_ipc::extension::UNPACKED_ID;
+            assert_eq!(
                 manifest["allowed_origins"]
                     .as_array()
                     .unwrap()
                     .contains(&serde_json::json!(o)),
+                allowed,
                 "{manifest}"
             );
-            assert!(our_caller(&[o]));
+            assert_eq!(our_caller(&[o]), allowed);
         }
         assert!(!our_caller(&[
             "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/".into()
@@ -2179,8 +2216,15 @@ mod tests {
         let o = "chrome-extension://hboeebimpjfagammfmiepdadlgmoddag/".to_owned();
         let manifest = chromium_manifest(&this_program().unwrap());
         let origins = manifest["allowed_origins"].as_array().unwrap();
-        assert!(origins.contains(&serde_json::json!(o)), "{manifest}");
-        assert!(our_caller(std::slice::from_ref(&o)), "{o} refused");
+        assert_eq!(
+            origins.contains(&serde_json::json!(o)),
+            !cfg!(feature = "lite"),
+            "{manifest}"
+        );
+        assert_eq!(
+            our_caller(std::slice::from_ref(&o)),
+            !cfg!(feature = "lite")
+        );
         println!("{}", serde_json::to_string_pretty(&manifest).unwrap());
     }
 
@@ -2212,9 +2256,15 @@ mod tests {
     fn only_our_extension_in_either_browser() {
         let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
         for id in chromium_ids() {
-            assert!(our_caller(&s(&[&format!("chrome-extension://{id}/")])));
+            assert_eq!(
+                our_caller(&s(&[&format!("chrome-extension://{id}/")])),
+                allowed_ids().contains(&id)
+            );
         }
-        assert!(our_caller(&s(&[r"C:\x\host.firefox.json", FIREFOX_ID])));
+        assert_eq!(
+            our_caller(&s(&[r"C:\x\host.firefox.json", FIREFOX_ID])),
+            !cfg!(feature = "lite")
+        );
         assert!(!our_caller(&s(&["chrome-extension://someoneelse/"])));
         assert!(!our_caller(&s(&[r"C:\x\host.json", "evil@example.com"])));
         assert!(!our_caller(&[]));
@@ -3194,6 +3244,19 @@ mod tests {
             &rules,
         );
         assert!(!r.ok && r.why == Some("refused"));
+    }
+
+    #[cfg(feature = "lite")]
+    #[test]
+    fn chrome_file_without_extension_obeys_site_exclusions() {
+        let m: Message = serde_json::from_str(r#"{"url":"https://a.test/file","filename":"report","size":1,"chromeDownload":true,"finalUrl":"https://b.test/file"}"#).unwrap();
+        let mut rules = mdm_ipc::capture::CaptureRules {
+            capture_min_kb: 100,
+            ..Default::default()
+        };
+        assert!(verdict(&m, &rules).is_ok());
+        rules.excluded_sites = "b.test".into();
+        assert_eq!(verdict(&m, &rules), Err(mdm_ipc::capture::Declined::Site));
     }
 
     #[test]
