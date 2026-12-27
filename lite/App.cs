@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -26,7 +27,7 @@ sealed class App : Form {
         bool first;
         using (var mutex = new Mutex(true, Bridge.Pipe, out first)) {
             if (!first) {
-                try { Bridge.Send("", ""); } catch (Exception) {}
+                try { Bridge.ShowList(); } catch (Exception) {}
                 return;
             }
             ServicePointManager.DefaultConnectionLimit = 64;
@@ -57,7 +58,7 @@ sealed class App : Form {
         var add = new Button { Text = T("添加下载", "Add download"), Dock = DockStyle.Right,
             Width = 140, BackColor = Color.FromArgb(0, 94, 162), ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat };
-        add.Click += delegate { Receive(input.Text.Trim(), ""); };
+        add.Click += async delegate { await ReceiveManual(input.Text.Trim()); };
         AcceptButton = add;
         bar.Controls.Add(input);
         bar.Controls.Add(add);
@@ -109,31 +110,41 @@ sealed class App : Form {
         return name.Length == 0 || name.Length > 200 ? "download.bin" : name;
     }
 
-    void Receive(string url, string name) {
-        if (url == "") { OpenList(); return; }
+    Task Receive(ChromeJob chrome) {
+        if (chrome == null) { OpenList(); return Task.FromResult(0); }
+        return Save(null, chrome.Host, chrome.Name, chrome);
+    }
+
+    async Task ReceiveManual(string url) {
         if (!Transfer.Valid(url)) { MessageBox.Show(T("请输入 HTTP 或 HTTPS 链接。", "Enter an HTTP or HTTPS URL.")); return; }
         var uri = new Uri(url);
-        if (name == "") name = Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath));
+        await Save(url, uri.IdnHost, Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath)), null);
+    }
+
+    async Task Save(string url, string host, string name, ChromeJob chrome) {
         string folder = Registry.GetValue(Settings, "Folder", "") as string;
         using (var save = new SaveFileDialog {
-            Title = T("保存下载", "Save download") + " · " + uri.IdnHost,
+            Title = T("保存下载", "Save download") + " · " + host,
             InitialDirectory = Directory.Exists(folder) ? folder : Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
             FileName = SafeName(name), AddExtension = false, RestoreDirectory = true,
             OverwritePrompt = false, Filter = T("所有文件|*.*", "All files|*.*")
         }) {
             do {
-                if (save.ShowDialog() != DialogResult.OK) return;
+                if (save.ShowDialog() != DialogResult.OK) {
+                    if (chrome != null) chrome.Reply("cancel");
+                    return;
+                }
                 if (!File.Exists(save.FileName)) break;
                 MessageBox.Show(T("文件已存在，请换一个名称。", "File exists. Choose another name."));
             } while (true);
             Registry.SetValue(Settings, "Folder", Path.GetDirectoryName(save.FileName));
             if (input.Text.Trim() == url) input.Clear();
-            Download(url, save.FileName);
+            await Download(url, save.FileName, chrome);
         }
     }
 
-    async void Download(string url, string path) {
+    async Task Download(string url, string path, ChromeJob chrome) {
         active++;
         var job = new Transfer();
         var row = tasks.Items.Add(Path.GetFileName(path));
@@ -152,7 +163,13 @@ sealed class App : Form {
         };
         using (var source = new CancellationTokenSource())
         using (var timer = new System.Windows.Forms.Timer { Interval = 300 }) {
-            cancel.Click += (s,e) => source.Cancel();
+            cancel.Click += (s,e) => {
+                source.Cancel();
+                if (chrome != null) {
+                    try { chrome.Reply("cancel"); }
+                    catch (IOException) {}
+                }
+            };
             var clock = System.Diagnostics.Stopwatch.StartNew();
             timer.Tick += delegate {
                 long done = Interlocked.Read(ref job.Done), size = Interlocked.Read(ref job.Total);
@@ -166,13 +183,23 @@ sealed class App : Form {
             window.Show();
             timer.Start();
             try {
-                await System.Threading.Tasks.Task.Run(() => job.Run(url, path, source.Token));
+                if (chrome == null) await Task.Run(() => job.Run(url, path, source.Token));
+                else {
+                    await Task.Run(() => chrome.Run(path, job, source.Token));
+                    chrome.Reply("done");
+                }
                 amount.Text = job.Done.ToString("N0") + " B";
                 status.Text = T("已完成", "Complete");
             } catch (Exception ex) {
                 status.Text = source.IsCancellationRequested ? T("已取消", "Cancelled") :
                     T("失败 · ", "Failed · ") + ex.GetType().Name;
-                if (!source.IsCancellationRequested) MessageBox.Show(row.Text + "\n" + status.Text, Text);
+                if (!source.IsCancellationRequested) {
+                    if (chrome != null) {
+                        try { chrome.Reply("fallback"); } catch (IOException) {}
+                        status.Text = T("请检查 Chrome 下载记录", "Check Chrome downloads");
+                    }
+                    MessageBox.Show(row.Text + "\n" + status.Text, Text);
+                }
             } finally {
                 timer.Stop();
                 row.Tag = null;

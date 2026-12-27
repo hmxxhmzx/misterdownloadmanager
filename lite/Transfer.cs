@@ -9,6 +9,24 @@ using System.Threading.Tasks;
 sealed class Transfer {
     public long Done, Total = -1;
 
+    public static void MarkInternet(string path) {
+        if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
+        // Framework 4.8 rejects ":" in File.WriteAllText paths. Use the Win32
+        // file API for the alternate data stream on volumes which support it.
+        string root = Path.GetPathRoot(path);
+        if (root.StartsWith(@"\\") || new DriveInfo(root).DriveFormat != "NTFS") return;
+        using (var handle = CreateFile(path + ":Zone.Identifier", 0x40000000, 0,
+                    IntPtr.Zero, 2, 0, IntPtr.Zero))
+        using (var stream = new FileStream(handle, FileAccess.Write))
+        using (var writer = new StreamWriter(stream)) {
+            writer.Write("[ZoneTransfer]\r\nZoneId=3\r\n");
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access,
+        uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+
     public static bool Valid(string link) {
         Uri uri;
         return Uri.TryCreate(link, UriKind.Absolute, out uri)
@@ -103,6 +121,7 @@ sealed class Transfer {
                 await Fetch(client, url, temp, token);
             }
             token.ThrowIfCancellationRequested();
+            MarkInternet(temp);
             File.Move(temp, path);
         } finally {
             File.Delete(temp);

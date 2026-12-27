@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Security.Principal;
 using System.Text;
+using System.Threading.Tasks;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -14,7 +15,7 @@ static class Bridge {
     const string Host = "org.mdm.lite";
     const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Registration = @"Software\Google\Chrome\NativeMessagingHosts\" + Host;
-    public static readonly string Pipe = "MDMLite-" + WindowsIdentity.GetCurrent().User.Value;
+    public static string Pipe { get { return "MDMLite2-" + WindowsIdentity.GetCurrent().User.Value; } }
     static readonly string Manifest = Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "MDMLite", "host.json");
 
@@ -35,60 +36,86 @@ static class Bridge {
         }
     }
 
-    public sealed class Item { public string url { get; set; } public string name { get; set; } }
-
-    public static bool Native(string[] args) {
-        if (args.Length == 0 || args[0] != Origin) return false;
-        bool ok = false;
+    static NamedPipeClientStream Connect() {
+        var pipe = new NamedPipeClientStream(".", Pipe, PipeDirection.InOut,
+            PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         try {
-            var input = new BinaryReader(Console.OpenStandardInput());
-            int size = input.ReadInt32();
-            if (size <= 0 || size > 32768) throw new InvalidDataException();
-            var bytes = input.ReadBytes(size);
-            if (bytes.Length != size) throw new EndOfStreamException();
-            var item = new JavaScriptSerializer().Deserialize<Item>(Encoding.UTF8.GetString(bytes));
-            if (Transfer.Valid(item.url)) ok = Send(item.url, item.name ?? "");
-        } catch (Exception) { }
-        var output = new BinaryWriter(Console.OpenStandardOutput());
-        var reply = Encoding.UTF8.GetBytes(ok ? "{\"ok\":true}" : "{\"ok\":false}");
-        output.Write(reply.Length);
-        output.Write(reply);
-        output.Flush();
-        return true;
-    }
-
-    public static bool Send(string url, string name) {
-        using (var pipe = new NamedPipeClientStream(".", Pipe, PipeDirection.InOut,
-                   PipeOptions.None, TokenImpersonationLevel.Identification)) {
-            pipe.Connect(1500);
-            var writer = new BinaryWriter(pipe);
-            writer.Write(url);
-            writer.Write(name);
-            writer.Flush();
-            return pipe.ReadByte() == 1;
+            pipe.Connect(2000);
+            return pipe;
+        } catch {
+            pipe.Dispose();
+            throw;
         }
     }
 
-    public static void Listen(Form main, Action<string,string> receive) {
+    public static void ShowList() {
+        using (var pipe = Connect()) new ChromeJob(pipe, pipe).Reply("show");
+    }
+
+    public static bool Native(string[] args) {
+        if (args.Length == 0 || args[0] != Origin) return false;
+        try {
+            using (var pipe = Connect()) {
+                Relay(pipe);
+            }
+        } catch (IOException) {}
+          catch (ObjectDisposedException) {}
+          catch (TimeoutException) {}
+          catch (UnauthorizedAccessException) {}
+        return true;
+    }
+
+    public static void Relay(NamedPipeClientStream pipe) {
+        // Chrome launches one short-lived host per port. Preserve native
+        // message framing in both directions through the tray process.
+        var forward = new Thread(() => {
+            try {
+                var source = Console.OpenStandardInput();
+                var buffer = new byte[65536];
+                int n;
+                while ((n = source.Read(buffer, 0, buffer.Length)) > 0)
+                    pipe.Write(buffer, 0, n);
+            } catch (IOException) {}
+              catch (ObjectDisposedException) {}
+            finally { pipe.Dispose(); }
+        }) { IsBackground = true };
+        forward.Start();
+        var output = Console.OpenStandardOutput();
+        pipe.CopyTo(output);
+        output.Flush();
+    }
+
+    static void Handle(NamedPipeServerStream pipe, Form main, Func<ChromeJob,Task> receive) {
+        using (pipe) {
+            var chrome = new ChromeJob(pipe, pipe);
+            try {
+                var job = chrome.Offered() ? chrome : null;
+                var task = (Task)main.Invoke(receive, new object[] {job});
+                task.GetAwaiter().GetResult();
+            } catch (Exception) {
+                // Disconnect releases the original download. Never log private paths.
+            }
+        }
+    }
+
+    public static void Listen(Form main, Func<ChromeJob,Task> receive) {
         var user = WindowsIdentity.GetCurrent().User;
         var acl = new PipeSecurity();
         acl.SetAccessRuleProtection(true, false);
         acl.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl,
             System.Security.AccessControl.AccessControlType.Allow));
         while (true) {
+            NamedPipeServerStream pipe = null;
             try {
-                using (var pipe = new NamedPipeServerStream(Pipe, PipeDirection.InOut, 1,
-                           PipeTransmissionMode.Byte, PipeOptions.None, 4096, 4096, acl)) {
-                    pipe.WaitForConnection();
-                    var reader = new BinaryReader(pipe);
-                    string url = reader.ReadString(), name = reader.ReadString();
-                    if (url != "" && !Transfer.Valid(url)) continue;
-                    main.BeginInvoke(receive, url, name);
-                    pipe.WriteByte(1);
-                    pipe.Flush();
-                }
-            } catch (IOException) { Thread.Sleep(50); }
-              catch (InvalidOperationException) { return; }
+                pipe = new NamedPipeServerStream(Pipe, PipeDirection.InOut,
+                    NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous, 65536, 65536, acl);
+                pipe.WaitForConnection();
+                new Thread(() => Handle(pipe, main, receive)) { IsBackground = true }.Start();
+            } catch (IOException) {
+                if (pipe != null) pipe.Dispose();
+                Thread.Sleep(100);
+            }
         }
     }
 }
