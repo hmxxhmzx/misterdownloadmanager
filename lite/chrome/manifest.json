@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "MDM Lite",
+  "version": "1.0.0",
+  "description": "__MSG_description__",
+  "default_locale": "en",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwC77aN54gOaFCHiOL81y1b6bgJyitjVZ3+Qj8s9d2BjHPztsD664rJ1kvqagiQNHGSXms6KdWvwt6/R7bLOdYt6LrG2CTa1x4C/EAXZB7JKPwkacLT6Hbsu5zJKWEp3h3CT2qmZr/6zkCX3D1o5Wh0WRipP/D9xqphWL2j0WV1c7A3g9OcH5CGzncAlYFYY7A69/dUOer5fTRpBPorCuTvG/cp4qTYZ/IgFyMIBtOIvovynxsYZvd38vFyVoov1tWRvX/mKtN0sUCzMhvSizN+7yl4/vVuSuGNbxlXN2tFQ3aXFNoSo7AroGkkTDnL5REWurklgkj0wLvDTEXZisvwIDAQAB",
+  "permissions": ["downloads", "nativeMessaging"],
+  "background": { "service_worker": "worker.js" }
+}
